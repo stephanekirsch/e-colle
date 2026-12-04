@@ -1,7 +1,7 @@
 #-*- coding: utf-8 -*-
 from accueil.models import Groupe, JourFerie, Colle, Semaine, Eleve, Colleur, Creneau, Ramassage, Matiere, Classe, Config
 from datetime import timedelta
-from django.db.models import Count, F, Min, Max, Case, Value, When
+from django.db.models import Count, F, Min, Max, Case, Value, When, ExpressionWrapper, DateField, Q
 from django.http import Http404, HttpResponse
 from django.contrib import messages
 from django.shortcuts import render, redirect, get_object_or_404
@@ -400,7 +400,8 @@ def mixteajaxcolloscopemulticonfirm(matiere,colleur,id_groupe,id_eleve,semaine,c
     return HttpResponse(json.dumps(creneaux))
     
 
-def mixteRamassagePdfParClasse(ramassage,total,parmois,full,colleur=False):
+def mixteRamassagePdfParClasse(ramassage,total,parmois,full,colleur=False, compar = 0):
+    compar = int(compar)
     """Renvoie le fichier PDF du ramassage par classe correspondant au ramassage dont l'id est id_ramassage
     si total vaut 1, les totaux par classe et matière sont calculés"""
     LISTE_MOIS=["","Janvier","Février","Mars","Avril","Mai","Juin","Juillet","Août","Septembre","Octobre","Novembre","Décembre"]
@@ -418,8 +419,9 @@ def mixteRamassagePdfParClasse(ramassage,total,parmois,full,colleur=False):
     largeurcel=(pdf.format[0]-2*pdf.marge_x)/(10+parmois)
     hauteurcel=30
     total=int(total)
-    for classe, listeClasse, nbMatieres in decomptes:
+    for classe_id, classe, listeClasse, nbMatieres in decomptes:
         totalclasse = 0
+        totalclassecol = 0
         pdf.debutDePage(soustitre = classe)
         nbKolleurs = nbMatieres
         if total:
@@ -500,10 +502,14 @@ def mixteRamassagePdfParClasse(ramassage,total,parmois,full,colleur=False):
                                                         LIST_STYLE.add('SPAN',(3,1),(3,min(ligneColleur-1,22)))
             # fin matière
                     else:# si on ne ramasse pas pour chaque mois mais globalement sur la période de ramassage
-                        for colleur, heures in listeColleurs:
+                        for colleur, colleur_id, heures in listeColleurs:
                             totalmatiere += heures
                             data[ligneColleur][3]=colleur
-                            data[ligneColleur][4]="{:.2f}h".format(heures/60).replace('.',',')
+                            if compar:
+                                heures_colloscope = heures_colle(colleur_id,matiere,classe_id,debut,fin)
+                                data[ligneColleur][4]="{:.2f}h ({:.2f}h)".format(heures/60,heures_colloscope/60).replace('.',',')
+                            else:
+                                data[ligneColleur][4]="{:.2f}h".format(heures/60).replace('.',',')
                             ligneColleur+=1
                             if ligneColleur==23 and nbKolleurs>22: # si le tableau prend toute une page (et qu'il doit continuer), on termine la page et on recommence un autre tableau
                                 t=Table(data,colWidths=[2*largeurcel,3*largeurcel,largeurcel,3*largeurcel, largeurcel],rowHeights=min((1+nbKolleurs),23)*[hauteurcel])
@@ -613,8 +619,24 @@ def trouveSemaines(d,f):
     except:
         return annee, False, False
 
-def mixteRamassagePdfParColleur(ramassage,parmois,full,colleur = False):
+def heures_colle(colleur,matiere_nom,classe,debut,fin):
+    colles = Colle.objects.filter(colleur=colleur, matiere__nom=matiere_nom).filter(Q(classe=classe) | Q(eleve__classe=classe) | Q(groupe__classe=classe)).annotate(datecolle =
+        ExpressionWrapper(F('semaine__lundi') + F('creneau__jour') * timedelta(days = 1),
+            output_field=DateField())).filter(datecolle__lte=fin,datecolle__gte=debut).order_by('datecolle').values_list('matiere__temps','groupe_id','pk').distinct()
+    total = 0
+    for colle in colles:
+        if colle[1] is not None:
+            total += colle[0]*3
+        else:
+            total += colle[0]
+    return total
+
+def mixteRamassagePdfParColleur(ramassage,parmois,full,colleur = False, compar = 0):
     """Renvoie le fichier PDF du ramassage par classe correspondant au ramassage dont l'id est id_ramassage"""
+    classes = list(Classe.objects.annotate(effectif = Count("classeeleve")))
+    classes_dict = {}
+    for classe in classes:
+        classes_dict[str(classe)] = classe.effectif 
     LISTE_MOIS=["","Janvier","Février","Mars","Avril","Mai","Juin","Juillet","Août","Septembre","Octobre","Novembre","Décembre"]
     response = HttpResponse(content_type='application/pdf')
     if Ramassage.objects.filter(moisFin__lt=ramassage.moisFin).exists() and not full:# s'il existe un ramassage antérieur
@@ -664,7 +686,7 @@ def mixteRamassagePdfParColleur(ramassage,parmois,full,colleur = False):
         pdf.y -= 15
         pdf.drawString(pdf.x,pdf.y,"Colleur: {}".format(colleur))
         pdf.y -= 15
-        pdf.drawString(pdf.x,pdf.y,"Établissement d'exercice: {}".format(colleur.etablissement if colleur.etablissement else "........................."))
+        pdf.drawString(pdf.x,pdf.y,"Établissement d'exercice: {}".format(colleur.etablissement if colleur.etablissement is not None else "........................."))
         pdf.y -= 15
         pdf.drawString(pdf.x,pdf.y,"Grade: {}".format(LISTE_GRADES[colleur.grade] if colleur.grade else "........................."))
         pdf.y += 5
@@ -678,7 +700,7 @@ def mixteRamassagePdfParColleur(ramassage,parmois,full,colleur = False):
             nbMatieres = 0
             data = [["Matière","Classe","heures"]] # on créé un tableau de la bonne taille, rempli de chaînes vides
         else:
-            for colleur, _ , _ , listeMatieres, nbMatieres in decomptes:
+            for colleur, colleur_id, _ , _ , listeMatieres, nbMatieres in decomptes:
                 data = [["Matière","Classe"] + ["heures"]]+[[""]*3 for i in range(nbMatieres)] # on créé un tableau de la bonne taille, rempli de chaînes vides
                 ligneMat=ligneClasse=ligneMois=1
                 for matiere, listeClasse, nbClasses in listeMatieres:
@@ -687,9 +709,9 @@ def mixteRamassagePdfParColleur(ramassage,parmois,full,colleur = False):
                     if nbClasses > 1:
                         LIST_STYLE.add('SPAN',(0,ligneMat),(0,min(ligneMat+nbClasses-1,22)))
                     ligneMat += nbClasses
-                    for classe, heures in listeClasse:
+                    for classe_id, classe, heures in listeClasse:
                         totalmatiere += heures
-                        data[ligneClasse][1]=classe
+                        data[ligneClasse][1]= "{}(effectif:{})".format(classe,classes_dict[classe])
                         data[ligneClasse][2]="{:.2f}h".format(heures/60).replace('.',',')
                         ligneClasse+=1
                     # fin matière
@@ -709,7 +731,7 @@ def mixteRamassagePdfParColleur(ramassage,parmois,full,colleur = False):
         pdf.finDePage(number=False)
 
     else:
-        for colleur, etablissement, grade, listeMatieres, nbMatieres in decomptes:
+        for colleur, colleur_id, etablissement, grade, listeMatieres, nbMatieres in decomptes:
             totalColleur = 0
             nbKolleurs = nbMatieres
             pdf.debutDePage(soustitre = colleur)
@@ -776,10 +798,14 @@ def mixteRamassagePdfParColleur(ramassage,parmois,full,colleur = False):
                                         if ligneClasse>2:
                                             LIST_STYLE.add('SPAN',(1,1),(1,min(ligneClasse-1,22)))
                 else:# si on ne ramasse pas pour chaque mois mais globalement sur la période de ramassage
-                    for classe, heures in listeClasse:
+                    for classe_id , classe, heures in listeClasse:
                         totalmatiere += heures
-                        data[ligneClasse][1]=classe
-                        data[ligneClasse][2]="{:.2f}h".format(heures/60).replace('.',',')
+                        data[ligneClasse][1]="{}(effectif:{})".format(classe,classes_dict[classe])
+                        if compar:
+                            heures_colloscope = heures_colle(colleur_id,matiere,classe_id,debut,fin)
+                            data[ligneClasse][2]="{:.2f}h (prévues:{:.2f}h)".format(heures/60,heures_colloscope/60).replace('.',',')
+                        else:
+                            data[ligneClasse][2]="{:.2f}h".format(heures/60).replace('.',',')
                         ligneClasse+=1
                         if ligneClasse==23 and nbKolleurs>22: # si le tableau prend toute une page (et qu'il doit continuer), on termine la page et on recommence un autre tableau
                             t=Table(data,colWidths=[4*largeurcel,4*largeurcel,2*largeurcel],rowHeights=min((1+nbKolleurs),23)*[hauteurcel])

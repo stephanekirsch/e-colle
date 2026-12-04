@@ -373,7 +373,7 @@ def ramassageSuppr(request,id_ramassage):
     return redirect('ramassage')
 
 @user_passes_test(is_secret, login_url='login_secret')
-def ramassageCSV(request,id_ramassage,parMois = 0, full = 0):
+def ramassageCSV(request,id_ramassage,parMois = 0, full = 0, compar = 0):
     """Renvoie le fichier CSV du ramassage par année/effectif correspondant au ramassage dont l'id est id_ramassage"""
     parMois = int(parMois)
     full = int(full)
@@ -402,7 +402,7 @@ def ramassageCSV(request,id_ramassage,parMois = 0, full = 0):
     return response
 
 @user_passes_test(is_secret, login_url='login_secret')
-def ramassagePdf(request, id_ramassage, parMois = 0, full = 0):
+def ramassagePdf(request, id_ramassage, parMois = 0, full = 0, compar = 0):
     """Renvoie le fichier PDF du ramassage par année/effectif correspondant au ramassage dont l'id est id_ramassage"""
     parMois = int(parMois) // 2
     full=int(full)
@@ -607,22 +607,22 @@ def ramassageCSVParClasse(request, id_ramassage, totalParmois, full = 0):
 
 
 @user_passes_test(is_secret, login_url='login_secret')
-def ramassagePdfParClasse(request,id_ramassage,totalParmois,full=0):
+def ramassagePdfParClasse(request,id_ramassage,totalParmois,full=0, compar = 0):
     """Renvoie le fichier PDF du ramassage par classe correspondant au ramassage dont l'id est id_ramassage
     si total vaut 1, les totaux par classe et matière sont calculés"""
     full = int(full)
     parmois, total = divmod(int(totalParmois),2)
     ramassage=get_object_or_404(Ramassage,pk=id_ramassage)
-    return mixteRamassagePdfParClasse(ramassage,total,parmois,full,colleur=False)
+    return mixteRamassagePdfParClasse(ramassage,total,parmois,full,colleur=False,compar=compar)
 
 @user_passes_test(is_secret, login_url='login_secret')
-def ramassagePdfParColleur(request,id_ramassage,parmois,full=0):
-    """Renvoie le fichier PDF du ramassage par classe correspondant au ramassage dont l'id est id_ramassage
+def ramassagePdfParColleur(request,id_ramassage,parmois,full=0, compar = 0):
+    """Renvoie le fichier PDF du ramassage par colleur correspondant au ramassage dont l'id est id_ramassage
     si total vaut 1, les totaux par classe et matière sont calculés"""
     full = int(full)
     parmois = int(parmois) // 2
     ramassage=get_object_or_404(Ramassage,pk=id_ramassage)
-    return mixteRamassagePdfParColleur(ramassage,parmois,full)
+    return mixteRamassagePdfParColleur(ramassage,parmois,full,False,int(compar))
 
 @user_passes_test(is_secret, login_url='accueil')
 def groupe(request,id_classe):
